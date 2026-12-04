@@ -81,6 +81,13 @@
   .person .pay { font-size: 24px; font-weight: 700; color: var(--green); font-variant-numeric: tabular-nums; }
   .person.na .pay { color: var(--amber-ink); }
   .person .det { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pwrap { display: flex; gap: 6px; align-items: center; }
+  .pwrap input { flex: 1; min-width: 0; }
+  .pick { padding: 6px 9px; font-size: 18px; line-height: 1; flex: 0 0 auto; }
+  .has-phone { font-size: 13px; }
+  .notify { margin-top: 8px; width: 100%; padding: 8px; font-weight: 600; color: #fff; background: #25a244; border-color: #25a244; }
+  .notify:hover { background: #1e8a39; }
+  .notify.done { background: #fff; color: #1e8a39; border-color: #9fd8ad; }
   .hint { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1d2a22; color: #fff; padding: 10px 18px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
@@ -154,7 +161,7 @@
       <h2>Add item</h2>
       <form id="addForm" autocomplete="off">
         <label for="fName">Name</label>
-        <input id="fName" list="peopleList" placeholder="e.g. Ravi, or All">
+        <div class="pwrap"><input id="fName" list="peopleList" placeholder="e.g. Ravi, or All"><button class="pick" id="fPick" type="button" title="Pick from contacts" hidden>📇</button></div>
         <label for="fItem">Item (optional)</label>
         <input id="fItem" placeholder="e.g. Paneer Tikka">
         <div class="row">
@@ -202,6 +209,7 @@
 
     <div class="card" id="splitCard">
       <h2>Split per person <span class="row" style="flex:0"><button id="btnCopy">Copy summary</button></span></h2>
+      <input id="remarks" placeholder="Remarks for WhatsApp, e.g. Lunch at Chillout" style="margin-bottom:12px" maxlength="80">
       <div class="people" id="people"></div>
     </div>
 
@@ -253,6 +261,48 @@ try { items = JSON.parse(store.get("foodsplit.items") || "[]"); } catch { }
 // older saves had no qty/rate
 items.forEach(it => { if (it.qty == null) it.qty = "1"; if (it.rate == null) it.rate = it.amount; });
 let lastRaw = "";
+
+// ---------------------------------------------------------------- contacts + WhatsApp notify
+// People picked from the phone's contacts: name -> phone. Saved only on this phone.
+let contacts = {};
+try { contacts = JSON.parse(store.get("foodsplit.contacts") || "{}"); } catch { }
+const contactOf = name => contacts[String(name).trim().toLowerCase()];
+const notified = new Set();                                     // people notified for the current split (this session)
+// Contact Picker: Chrome on Android (installed app or https page). Not available on iPhone / desktop.
+const canPickContacts = "contacts" in navigator && "ContactsManager" in window;
+
+/** Phone number in the form WhatsApp links need: country code + number, digits only (Indian numbers get 91). */
+function waNumber(phone) {
+  let d = String(phone || "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+")) return d.slice(1);
+  if (d.startsWith("00")) return d.slice(2);
+  if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  if (d.length === 10) return "91" + d;
+  return d;
+}
+
+/** Opens the phone's contact list; returns the picked people as "Name" strings (and remembers their numbers). */
+async function pickContacts() {
+  let picked;
+  try { picked = await navigator.contacts.select(["name", "tel"], { multiple: true }); }
+  catch (e) { toast("Couldn't open contacts – type the name instead"); return []; }
+  const names = [];
+  for (const c of picked || []) {
+    const name = ((c.name && c.name[0]) || (c.tel && c.tel[0]) || "").trim();
+    if (!name) continue;
+    const phone = c.tel && c.tel.find(t => /\d{6,}/.test(t.replace(/\D/g, "")));
+    if (phone) contacts[name.toLowerCase()] = { name, phone };
+    names.push(name);
+  }
+  store.set("foodsplit.contacts", JSON.stringify(contacts));
+  return names;
+}
+
+/** Adds picked names to a Person value: "Ravi" + ["Anu"] -> "Ravi, Anu". */
+function withNames(current, names) {
+  const have = splitNames(current).filter(n => !names.some(x => x.toLowerCase() === n.toLowerCase()));
+  return [...have, ...names].join(", ");
+}
 $("gst").value = store.get("foodsplit.gst") || "5";
 
 // ---------------------------------------------------------------- helpers
@@ -287,7 +337,7 @@ function renderRows() {
       ? `<button class="unit" title="Make ${q} separate rows of 1, so different people can take each one">Split ×${q}</button>` : "";
     return `
     <tr data-i="${i}">
-      <td class="c-person" data-l="Person"><input data-f="person" list="peopleList" value="${esc(it.person)}" placeholder="Who? (name, or All)"></td>
+      <td class="c-person" data-l="Person"><div class="pwrap"><input data-f="person" list="peopleList" value="${esc(it.person)}" placeholder="Who? (name, or All)">${canPickContacts ? '<button class="pick" type="button" title="Pick from contacts">📇</button>' : ""}</div></td>
       <td class="c-name" data-l="Item"><input data-f="name" value="${esc(it.name)}"></td>
       <td class="num c-qty" data-l="Qty"><input data-f="qty" class="qty" inputmode="numeric" value="${esc(it.qty)}"></td>
       <td class="num c-rate" data-l="Rate"><input data-f="rate" class="amt" inputmode="decimal" value="${esc(it.rate)}"></td>
@@ -336,10 +386,13 @@ function recalc() {
 
   const cards = [...subs].map(([p, s]) => {
     const sub = round2(s), gst = round2(sub * pct / 100);
+    const c = p !== NA && contactOf(p);
+    const notify = c ? `<button class="notify${notified.has(p.toLowerCase()) ? " done" : ""}" data-p="${esc(p)}" data-amt="${(sub + gst).toFixed(2)}"
+        title="WhatsApp ${esc(c.phone)}">${notified.has(p.toLowerCase()) ? "✓ Notified" : "💬 Notify"}</button>` : "";
     return `<div class="person ${p === NA ? "na" : ""}">
-      <div class="name">${esc(p)}</div>
+      <div class="name">${esc(p)}${c ? ' <span class="has-phone" title="From contacts">📱</span>' : ""}</div>
       <div class="pay">₹ ${money(sub + gst)}</div>
-      <div class="det">${money(sub)} + GST ${money(gst)}</div></div>`;
+      <div class="det">${money(sub)} + GST ${money(gst)}</div>${notify}</div>`;
   });
   $("people").innerHTML = cards.join("") || `<div class="empty" style="grid-column:1/-1">Totals per person will show here.</div>`;
   $("peopleList").innerHTML = [...people, "All"].map(p => `<option value="${esc(p)}">`).join("");
@@ -398,6 +451,7 @@ $("btnClear").onclick = () => {
   if (items.length && !confirm("Clear all items?")) return;
   items = []; lastRaw = ""; $("btnRaw").disabled = true; $("billImg").style.display = "none"; status("");
   scanSession = { items: [], subtotal: null, parts: 0 }; $("btnNext").hidden = true; hideReview();
+  notified.clear(); $("remarks").value = ""; store.set("foodsplit.remarks", "");
   refresh();
 };
 $("btnCopy").onclick = async () => {
@@ -413,6 +467,34 @@ $("btnCopy").onclick = async () => {
   try { await navigator.clipboard.writeText(txt); toast("Summary copied – paste it in WhatsApp"); }
   catch { toast("Couldn't copy – select the totals and copy them by hand"); }
 };
+// ---- contacts: 📇 next to a Person field adds the picked people (several = shared item)
+if (canPickContacts) $("fPick").hidden = false;
+$("fPick").onclick = async () => {
+  const names = await pickContacts();
+  if (names.length) { $("fName").value = withNames($("fName").value, names); $("fItem").focus(); }
+};
+$("rows").addEventListener("click", async e => {
+  if (!e.target.classList.contains("pick")) return;
+  const it = items[+e.target.closest("tr").dataset.i];
+  const names = await pickContacts();
+  if (names.length) { it.person = withNames(it.person, names); refresh(); }
+});
+
+// ---- remarks + 💬 Notify: WhatsApp the person their share
+$("remarks").value = store.get("foodsplit.remarks") || "";
+$("remarks").addEventListener("input", () => store.set("foodsplit.remarks", $("remarks").value));
+$("people").addEventListener("click", e => {
+  const b = e.target.closest(".notify");
+  if (!b) return;
+  const name = b.dataset.p, c = contactOf(name);
+  if (!c) return;
+  const remarks = $("remarks").value.trim() || "food";
+  const msg = `Hi ${name.split(" ")[0]}, split created in GPay with amount : ₹${money(parseFloat(b.dataset.amt))} for ${remarks}`;
+  window.open(`https://wa.me/${waNumber(c.phone)}?text=${encodeURIComponent(msg)}`, "_blank");
+  notified.add(name.toLowerCase());
+  b.classList.add("done"); b.textContent = "✓ Notified";
+});
+
 // bottom bar (phones)
 $("bbScan").onclick = () => openCam(false);
 $("bbCopy").onclick = () => $("btnCopy").click();
