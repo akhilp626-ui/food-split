@@ -211,6 +211,7 @@
       <h2>Split per person <span class="row" style="flex:0"><button id="btnCopy">Copy summary</button></span></h2>
       <input id="remarks" placeholder="Remarks for WhatsApp, e.g. Lunch at Chillout" style="margin-bottom:12px" maxlength="80">
       <div class="people" id="people"></div>
+      <button id="btnNotifyAll" class="notify" hidden style="margin-top:12px">📩 Send SMS to everyone</button>
     </div>
 
     <div class="card" id="itemsCard">
@@ -268,8 +269,11 @@ let contacts = {};
 try { contacts = JSON.parse(store.get("foodsplit.contacts") || "{}"); } catch { }
 const contactOf = name => contacts[String(name).trim().toLowerCase()];
 const notified = new Set();                                     // people notified for the current split (this session)
-// Contact Picker: Chrome on Android (installed app or https page). Not available on iPhone / desktop.
-const canPickContacts = "contacts" in navigator && "ContactsManager" in window;
+// Inside the Android app (Capacitor) a native plugin sends SMS directly and opens the contact list.
+const isNativeApp = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+const NativeSms = isNativeApp ? (Capacitor.registerPlugin ? Capacitor.registerPlugin("SmsSender") : Capacitor.Plugins.SmsSender) : null;
+// Contact Picker: the Android app, or Chrome on Android (installed app or https page). Not on iPhone / desktop.
+const canPickContacts = isNativeApp || ("contacts" in navigator && "ContactsManager" in window);
 
 /** Phone number in the form WhatsApp links need: country code + number, digits only (Indian numbers get 91). */
 function waNumber(phone) {
@@ -283,6 +287,15 @@ function waNumber(phone) {
 
 /** Opens the phone's contact list; returns the picked people as "Name" strings (and remembers their numbers). */
 async function pickContacts() {
+  if (isNativeApp) {                                             // Android app: phone's own contact picker (one at a time)
+    try {
+      const c = await NativeSms.pickContact();
+      if (!c || !c.name) return [];
+      if (c.phone) contacts[c.name.trim().toLowerCase()] = { name: c.name.trim(), phone: c.phone };
+      store.set("foodsplit.contacts", JSON.stringify(contacts));
+      return [c.name.trim()];
+    } catch (e) { toast("Couldn't open contacts – type the name instead"); return []; }
+  }
   let picked;
   try { picked = await navigator.contacts.select(["name", "tel"], { multiple: true }); }
   catch (e) { toast("Couldn't open contacts – type the name instead"); return []; }
@@ -387,14 +400,16 @@ function recalc() {
   const cards = [...subs].map(([p, s]) => {
     const sub = round2(s), gst = round2(sub * pct / 100);
     const c = p !== NA && contactOf(p);
-    const notify = c ? `<button class="notify${notified.has(p.toLowerCase()) ? " done" : ""}" data-p="${esc(p)}" data-amt="${(sub + gst).toFixed(2)}"
-        title="WhatsApp ${esc(c.phone)}">${notified.has(p.toLowerCase()) ? "✓ Notified" : "💬 Notify"}</button>` : "";
+    const sent = notified.has(p.toLowerCase());
+    const notify = c ? `<button class="notify${sent ? " done" : ""}" data-p="${esc(p)}" data-amt="${(sub + gst).toFixed(2)}"
+        title="${isNativeApp ? "SMS" : "WhatsApp"} ${esc(c.phone)}">${sent ? (isNativeApp ? "✓ SMS sent" : "✓ Notified") : (isNativeApp ? "📩 Send SMS" : "💬 Notify")}</button>` : "";
     return `<div class="person ${p === NA ? "na" : ""}">
       <div class="name">${esc(p)}${c ? ' <span class="has-phone" title="From contacts">📱</span>' : ""}</div>
       <div class="pay">₹ ${money(sub + gst)}</div>
       <div class="det">${money(sub)} + GST ${money(gst)}</div>${notify}</div>`;
   });
   $("people").innerHTML = cards.join("") || `<div class="empty" style="grid-column:1/-1">Totals per person will show here.</div>`;
+  $("btnNotifyAll").hidden = !(isNativeApp && document.querySelectorAll("#people .notify").length >= 2);
   $("peopleList").innerHTML = [...people, "All"].map(p => `<option value="${esc(p)}">`).join("");
   save();
   return { pct, subs, billSub, billGst };
@@ -483,17 +498,46 @@ $("rows").addEventListener("click", async e => {
 // ---- remarks + 💬 Notify: WhatsApp the person their share
 $("remarks").value = store.get("foodsplit.remarks") || "";
 $("remarks").addEventListener("input", () => store.set("foodsplit.remarks", $("remarks").value));
+const notifyText = amount =>
+  `A split of ₹${money(amount)} has been created for ${$("remarks").value.trim() || "food"}. Please check your GPay account. 😊`;
+
+/** Android app: sends the SMS right away. Website: opens WhatsApp with the message typed (you tap Send). */
+async function notifyPerson(name, amount, button) {
+  const c = contactOf(name);
+  if (!c) return false;
+  const msg = notifyText(amount);
+  if (!isNativeApp) {
+    window.open(`https://wa.me/${waNumber(c.phone)}?text=${encodeURIComponent(msg)}`, "_blank");
+  } else {
+    if (button) { button.disabled = true; button.textContent = "Sending…"; }
+    try {
+      await NativeSms.send({ to: "+" + waNumber(c.phone), message: msg });
+      toast(`SMS sent to ${name} ✓`);
+    } catch (e) {
+      if (button) { button.disabled = false; button.textContent = "📩 Send SMS"; }
+      toast((e && e.message) || "SMS not sent");
+      return false;
+    }
+  }
+  notified.add(name.toLowerCase());
+  if (button) { button.disabled = false; button.classList.add("done"); button.textContent = isNativeApp ? "✓ SMS sent" : "✓ Notified"; }
+  return true;
+}
+
 $("people").addEventListener("click", e => {
   const b = e.target.closest(".notify");
-  if (!b) return;
-  const name = b.dataset.p, c = contactOf(name);
-  if (!c) return;
-  const remarks = $("remarks").value.trim() || "food";
-  const msg = `A split of ₹${money(parseFloat(b.dataset.amt))} has been created for ${remarks}. Please check your GPay account. 😊`;
-  window.open(`https://wa.me/${waNumber(c.phone)}?text=${encodeURIComponent(msg)}`, "_blank");
-  notified.add(name.toLowerCase());
-  b.classList.add("done"); b.textContent = "✓ Notified";
+  if (b) notifyPerson(b.dataset.p, parseFloat(b.dataset.amt), b);
 });
+
+// Android app: one tap sends everyone their share
+$("btnNotifyAll").onclick = async () => {
+  const buttons = [...document.querySelectorAll("#people .notify:not(.done)")];
+  if (!buttons.length) { toast("Everyone with a phone number has been sent their share"); return; }
+  if (!confirm(`Send an SMS to ${buttons.length} ${buttons.length === 1 ? "person" : "people"} with their share?`)) return;
+  let ok = 0;
+  for (const b of buttons) if (await notifyPerson(b.dataset.p, parseFloat(b.dataset.amt), b)) ok++;
+  toast(`${ok} of ${buttons.length} SMS sent`);
+};
 
 // bottom bar (phones)
 $("bbScan").onclick = () => openCam(false);

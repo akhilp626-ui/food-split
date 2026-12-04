@@ -1,0 +1,8 @@
+{
+  "appId": "com.foodsplit.app",
+  "appName": "Food Split",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#f4f6f3"
+  }
+}

@@ -1,7 +1,7 @@
 ﻿// Offline support for Food Split.
 // - The app's own files: network first (so updates arrive), falling back to the cached copy offline.
 // - The bill reader (tesseract.js + its language data from the CDN): cache first, they never change.
-const VERSION = "foodsplit-v3";
+const VERSION = "foodsplit-v4";
 const APP_FILES = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", e => {
