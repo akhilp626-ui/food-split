@@ -480,6 +480,7 @@ $("camFile").onchange = () => {
 };
 function openCam(nextPart) {
   camNextPart = nextPart;
+  warmUpReader();                                                // load the reader while the photo is being taken
   if (isPhone()) { $("camFile").click(); return; }
   $("camTitle").textContent = nextPart
     ? `Part ${scanSession.parts + 1}: show the next items (overlapping a line or two is fine)`
@@ -546,8 +547,8 @@ async function prepareImages(blob) {
 function prepareFrom(bmp, useCrop) {
   const crop = useCrop ? findPaper(bmp) : { x: 0, y: 0, w: bmp.width, h: bmp.height }; // cut away the table / background
   const long = Math.max(crop.w, crop.h);
-  let scale = long < 2200 ? Math.min(3, 2200 / long) : 1;      // webcam frames are small: enlarge them
-  if (long * scale > 3200) scale = 3200 / long;
+  let scale = long < 1800 ? Math.min(3, 1800 / long) : 1;      // webcam frames are small: enlarge them
+  if (long * scale > 2000) scale = 2000 / long;                // bigger only makes reading slower
   const w = Math.round(crop.w * scale), h = Math.round(crop.h * scale);
   const gray = document.createElement("canvas");
   gray.width = w; gray.height = h;
@@ -590,24 +591,61 @@ async function readability(canvas) {
   return (data.words || []).filter(w => w.confidence > 75 && /[a-z]{3,}|\d+\.\d\d/i.test(w.text)).length;
 }
 
-/** Returns the photo turned the right way up, whichever way it was taken. */
-async function uprightImage(blob, report) {
+/** The photo as a canvas, at most 2400 px on its long side (phone photos are 4000+; bigger is only slower). */
+async function loadPhoto(blob) {
   const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
-  // work on a reasonably sized copy
-  const long = Math.max(bmp.width, bmp.height);
-  const base = scaledCanvasColor(bmp, Math.min(3200, Math.max(long, 1)));
-  const probe = scaledCanvas(base, 1600);
+  return scaledCanvasColor(bmp, Math.min(2400, Math.max(bmp.width, bmp.height, 1)));
+}
+
+/** A read is good enough to stop when it matches the subtotal, or nearly every line's qty × rate checks out. */
+const goodEnough = r => !!r && assess(r) === "good" && (matchesSubtotal(r) ||
+  (r.items.length >= 2 && r.items.filter(i => i.verified).length >= r.items.length * 0.8 && r.items.every(i => nameLooksReal(i.name))));
+
+/**
+ * Reads the (upright) bill photo. Each pass reads it in a different image style; it stops as soon as a read
+ * checks out, so a clear photo takes a single read. Passes from..to-1 of:
+ * cropped black&white, cropped grey, cropped grey (column mode), whole photo b&w, whole photo grey.
+ */
+async function readBill(upright, from, to, prog) {
+  const crop = prepareFrom(upright, true);
+  let whole = null;
+  const passes = [() => [crop.bw, 6], () => [crop.gray, 6], () => [crop.gray, 4]];
+  if (crop.cropped) passes.push(() => [(whole = whole || prepareFrom(upright, false)).bw, 6], () => [whole.gray, 6]);
+  let best = null;
+  const results = [];
+  for (let p = from; p < Math.min(to, passes.length); p++) {
+    if (p >= 3 && best && assess(best) === "good") break;       // whole-photo reads only if the cropped ones failed
+    ocrProgress = m => {
+      if (m.status === "recognizing text") { prog.value = m.progress; status(p ? `Double-checking the bill… (${p + 1})` : "Reading the bill…"); }
+    };
+    const [canvas, psm] = passes[p]();
+    const text = await ocr(canvas, psm);
+    const r = { text, ...parseBill(text) };
+    results.push(r);
+    if (!best || score(r) > score(best)) best = r;
+    if (goodEnough(best)) break;
+  }
+  return { best, results };
+}
+
+/** Works out which way up the photo is (0/90/180/270°, or mirrored). */
+async function whichWayUp(base, report) {
+  // Speed: test only the middle of the photo (where the items are), at a small size, instead of the whole picture.
+  const mid = document.createElement("canvas");
+  mid.width = Math.round(base.width * 0.6); mid.height = Math.round(base.height * 0.6);
+  mid.getContext("2d").drawImage(base, base.width * 0.2, base.height * 0.2, mid.width, mid.height, 0, 0, mid.width, mid.height);
+  const probe = scaledCanvas(mid, 1100);
   const tries = [[0, false], [90, false], [270, false], [180, false], [0, true], [180, true]];
   let best = { deg: 0, mirror: false, score: -1 };
   for (let k = 0; k < tries.length; k++) {
     const [deg, mirror] = tries[k];
-    if (mirror && best.score >= 8) break;                        // only try mirrored if nothing read well
-    report(`Checking which way up the bill is… (${k + 1})`);
+    if (mirror && best.score >= 6) break;                        // only try mirrored if nothing read well
+    report(`Checking which way up the photo is… (${k + 1})`);
     const score = await readability(turned(probe, deg, mirror));
     if (score > best.score) best = { deg, mirror, score };
-    if (best.score >= 18) break;                                 // clearly readable already – stop early
+    if (best.score >= 8) break;                                  // clearly readable – stop early
   }
-  return best.deg || best.mirror ? turned(base, best.deg, best.mirror) : base;
+  return best;
 }
 
 function scaledCanvasColor(src, longSide) {
@@ -696,9 +734,20 @@ function binarize(src) {
 
 let ocrWorker = null, ocrProgress = null;
 async function getWorker() {
-  if (!ocrWorker) ocrWorker = Tesseract.createWorker("eng", 1, { logger: m => ocrProgress && ocrProgress(m) });
+  if (!ocrWorker) {
+    ocrWorker = Tesseract.createWorker("eng", 1, { logger: m => ocrProgress && ocrProgress(m) });
+    ocrWorker.catch(() => { ocrWorker = null; });               // e.g. offline on the very first run: try again next time
+  }
   return ocrWorker;
 }
+// Speed: get the bill reader ready in the background as soon as the app opens,
+// so tapping "Scan" doesn't wait for it to load.
+function warmUpReader() {
+  if (typeof Tesseract === "undefined" || ocrWorker) return;
+  const go = () => getWorker().catch(() => { });
+  "requestIdleCallback" in window ? requestIdleCallback(go, { timeout: 3000 }) : setTimeout(go, 1500);
+}
+window.addEventListener("load", warmUpReader);
 async function ocr(canvas, psm) {
   const worker = await getWorker();
   // psm 6 = one block of text (keeps receipt rows together), psm 4 = single column of variable-size text
@@ -828,27 +877,19 @@ async function processBill(blob, nextPart = false) {
   $("btnCam").disabled = $("btnUpload").disabled = true;
   status("Preparing the photo…");
   try {
-    const upright = await uprightImage(blob, s => status(s));
-    // Several different reads of the bill; keep whichever finds items that add up to the bill's subtotal.
-    const crop = prepareFrom(upright, true);
-    const passes = [[crop.bw, 6], [crop.gray, 4], [crop.gray, 6]];
-    if (crop.cropped) {                                          // in case the paper detection cut the wrong area
-      const whole = prepareFrom(upright, false);
-      passes.push([whole.bw, 6], [whole.gray, 6]);
-    }
-    let best = null;
-    const results = [];
-    for (let p = 0; p < passes.length; p++) {
-      ocrProgress = m => {
-        if (m.status === "recognizing text") { prog.value = (p + m.progress) / passes.length; status(`Reading the bill… (pass ${p + 1})`); }
-        else if (p === 0) status(m.status.replace(/^./, c => c.toUpperCase()) + "…");
-      };
-      const text = await ocr(passes[p][0], passes[p][1]);
-      const r = { text, ...parseBill(text) };
-      results.push(r);
-      if (!best || score(r) > score(best)) best = r;
-      // stop early only when everything checks out: totals match, every qty × rate agrees, names look like words
-      if (matchesSubtotal(best) && best.items.every(i => i.verified && /[a-z]{4,}/i.test(i.name))) break;
+    status("Reading the bill…");
+    const photo = await loadPhoto(blob);
+    // Fast path: most phone photos are already the right way up – read straight away.
+    let { best, results } = await readBill(photo, 0, 1, prog);
+    if (!goodEnough(best)) {
+      // Didn't check out: maybe the photo is sideways / upside down. Find out, then read again.
+      const way = await whichWayUp(photo, s => status(s));
+      if (way.deg || way.mirror) ({ best, results } = await readBill(turned(photo, way.deg, way.mirror), 0, 5, prog));
+      else {
+        const more = await readBill(photo, 1, 5, prog);           // same way up: try the other image styles
+        results = results.concat(more.results);
+        if (more.best && score(more.best) > score(best)) best = more.best;
+      }
     }
     best = { ...best, items: mergeReads(best, results) };
     lastRaw = best.text;
