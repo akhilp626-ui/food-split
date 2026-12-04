@@ -1,0 +1,4 @@
+# build output of the old Windows .exe version
+dist/
+*.exe
+*.pdb

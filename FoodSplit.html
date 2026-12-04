@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Food Split – GST Bill Splitter</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f6f3; --card: #fff; --ink: #1d2a22; --muted: #66756b; --line: #e2e8e3;
+    --green: #2e7d32; --green-soft: #e8f5e9; --amber: #fff3e0; --amber-ink: #b45309; --red: #c62828;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 20px; margin: 0; flex: 1; }
+  header h1 span { color: var(--green); }
+  .gst { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .gst input { width: 72px; }
+  main { display: grid; grid-template-columns: 340px 1fr; gap: 20px; padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 20px; }
+  .card h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
+  input { font: inherit; padding: 8px 10px; border: 1px solid #cfd8d1; border-radius: 8px; width: 100%; background: #fff; color: inherit; }
+  input:focus { outline: 2px solid #a5d6a7; border-color: var(--green); }
+  button { font: inherit; padding: 9px 14px; border-radius: 8px; border: 1px solid #cfd8d1; background: #fff; cursor: pointer; color: inherit; }
+  button:hover { background: #f1f4f1; }
+  button.primary { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+  button.primary:hover { background: #256b29; }
+  button:disabled { opacity: .5; cursor: default; }
+  .card h2 button { white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: 13px; padding: 6px 12px; color: var(--ink); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row > * { flex: 1; }
+  .scan-btns { display: grid; gap: 8px; }
+  .scan-btns button { text-align: left; }
+  .drop { border: 2px dashed #c5d3c8; border-radius: 10px; padding: 12px; text-align: center; color: var(--muted); font-size: 13px; margin-top: 10px; }
+  .drop.over { border-color: var(--green); background: var(--green-soft); }
+  #billImg { width: 100%; border-radius: 8px; margin-top: 10px; display: none; border: 1px solid var(--line); }
+  .status { font-size: 13px; margin-top: 10px; color: var(--muted); min-height: 1.4em; }
+  .status.err { color: var(--red); }
+  .review { margin-top: 10px; padding: 12px; border-radius: 10px; background: var(--amber); border: 1px solid #f5c58a; font-size: 13px; color: #6b3d00; }
+  .review .row > button { flex: 1 1 45%; font-size: 13px; padding: 7px 8px; }
+  progress { width: 100%; display: none; margin-top: 6px; accent-color: var(--green); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .stat .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .stat .v { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat.total .v { color: var(--green); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 6px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  td.num, th.num { text-align: right; }
+  td input { padding: 6px 8px; }
+  .table-wrap { overflow-x: auto; }
+  td input.amt { text-align: right; width: 88px; }
+  td input.qty { text-align: right; width: 52px; }
+  td input[data-f="person"] { min-width: 110px; }
+  td input[data-f="name"] { min-width: 170px; }
+  td input.check { background: var(--amber); border-color: #f5c58a; }
+  .unit { border: 1px solid #cfd8d1; background: #fff; font-size: 12px; padding: 3px 8px; white-space: nowrap; }
+  td.acts { white-space: nowrap; }
+  tr.unassigned td:first-child input { background: var(--amber); border-color: #f5c58a; }
+  .del { border: none; background: none; color: #9aa59d; font-size: 18px; padding: 2px 8px; }
+  .del:hover { color: var(--red); background: none; }
+  .empty { text-align: center; color: var(--muted); padding: 28px 0; }
+  .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .person { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fbfcfb; }
+  .person.na { background: var(--amber); border-color: #f5c58a; }
+  .person .name { font-weight: 700; font-size: 16px; }
+  .person .pay { font-size: 24px; font-weight: 700; color: var(--green); font-variant-numeric: tabular-nums; }
+  .person.na .pay { color: var(--amber-ink); }
+  .person .det { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .hint { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1d2a22; color: #fff; padding: 10px 18px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  /* camera modal */
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.75); display: none; align-items: center; justify-content: center; z-index: 20; }
+  .modal.open { display: flex; }
+  .cam { background: #111; border-radius: 14px; padding: 14px; width: min(920px, 95vw); }
+  .cam video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; display: block; }
+  .cam .row { margin-top: 12px; align-items: center; }
+  .cam select { flex: 2; font: inherit; padding: 8px; border-radius: 8px; }
+  .cam .msg { color: #ddd; font-size: 13px; margin-top: 8px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🍽️ Food <span>Split</span></h1>
+  <div class="gst">GST % <input id="gst" type="number" min="0" max="100" step="0.5" value="5"></div>
+</header>
+
+<main>
+  <aside>
+    <div class="card">
+      <h2>Add item</h2>
+      <form id="addForm" autocomplete="off">
+        <label for="fName">Name</label>
+        <input id="fName" list="peopleList" placeholder="e.g. Ravi, or All">
+        <label for="fItem">Item (optional)</label>
+        <input id="fItem" placeholder="e.g. Paneer Tikka">
+        <div class="row">
+          <div style="flex:0 0 80px"><label for="fQty">Qty</label><input id="fQty" inputmode="numeric" value="1"></div>
+          <div><label for="fAmt">Amount (without GST)</label><input id="fAmt" inputmode="decimal" placeholder="total for the qty"></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button class="primary" type="submit">Add</button></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Scan bill</h2>
+      <div class="scan-btns">
+        <button id="btnCam">📷 Scan with camera</button>
+        <button id="btnUpload">🖼️ Upload bill photo</button>
+      </div>
+      <input id="file" type="file" accept="image/*" hidden>
+      <div class="drop" id="drop">Drop a bill photo here, or press <b>Ctrl+V</b> to paste one</div>
+      <progress id="prog" max="1" value="0"></progress>
+      <div class="status" id="status"></div>
+      <div class="review" id="review" hidden>
+        <div id="reviewMsg"></div>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" id="btnRetake">📷 Retake</button>
+          <button id="btnAddGood"></button>
+          <button id="btnAddAll"></button>
+          <button id="btnDiscard">Discard</button>
+        </div>
+      </div>
+      <button id="btnNext" hidden style="width:100%;margin-top:10px">📷 Scan next part of this bill</button>
+      <img id="billImg" alt="Bill photo">
+      <div class="row" style="margin-top:8px"><button id="btnRaw" disabled>View scanned text</button></div>
+    </div>
+  </aside>
+
+  <section>
+    <div class="stats">
+      <div class="stat"><div class="k">Bill (excl. GST)</div><div class="v" id="sSub">0.00</div></div>
+      <div class="stat"><div class="k" id="sGstLbl">GST 5%</div><div class="v" id="sGst">0.00</div></div>
+      <div class="stat total"><div class="k">Grand total</div><div class="v" id="sTotal">0.00</div></div>
+    </div>
+
+    <div class="card">
+      <h2>Split per person <span class="row" style="flex:0"><button id="btnCopy">Copy summary</button></span></h2>
+      <div class="people" id="people"></div>
+    </div>
+
+    <div class="card">
+      <h2>Bill items <span class="row" style="flex:0"><button id="btnClear">Clear all</button></span></h2>
+      <p class="hint">Person: one name, several names (<b>Ravi, Anu</b>) to share an item, or <b>All</b> to split it among everyone.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th style="width:22%">Person</th><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th><th class="num">GST</th><th class="num">Final</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+    </div>
+  </section>
+</main>
+
+<datalist id="peopleList"></datalist>
+
+<div class="modal" id="camModal">
+  <div class="cam">
+    <div class="msg" id="camTitle" style="font-weight:600;margin:0 0 8px"></div>
+    <video id="video" autoplay playsinline muted></video>
+    <div class="msg" id="camMsg">Starting camera…</div>
+    <div class="row">
+      <select id="camSel"></select>
+      <button class="primary" id="btnShot" disabled>Capture bill</button>
+      <button id="btnCamClose">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const EVERYONE = ["all", "everyone", "shared", "share"];
+const NA = "(Not assigned)";
+// localStorage keeps your items if you close Chrome; it can be unavailable (some sandboxed views), so never let it break the page.
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { } }
+};
+let items = [];
+try { items = JSON.parse(store.get("foodsplit.items") || "[]"); } catch { }
+// older saves had no qty/rate
+items.forEach(it => { if (it.qty == null) it.qty = "1"; if (it.rate == null) it.rate = it.amount; });
+let lastRaw = "";
+$("gst").value = store.get("foodsplit.gst") || "5";
+
+// ---------------------------------------------------------------- helpers
+const money = n => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const round2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+function parseMoney(s) {
+  s = String(s ?? "").replace(/₹|,|rs\.?/gi, "").trim();
+  if (!/^-?\d*\.?\d+$/.test(s)) return NaN;
+  return parseFloat(s);
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const splitNames = cell => String(cell || "").split(/[,&/+;]/).map(s => s.trim()).filter(Boolean);
+const isEveryone = n => EVERYONE.includes(n.toLowerCase());
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
+function status(msg, err) { $("status").textContent = msg; $("status").classList.toggle("err", !!err); }
+function save() { store.set("foodsplit.items", JSON.stringify(items)); store.set("foodsplit.gst", $("gst").value); }
+
+function knownPeople() {
+  const list = [];
+  for (const it of items) for (const n of splitNames(it.person))
+    if (!isEveryone(n) && !list.some(x => x.toLowerCase() === n.toLowerCase())) list.push(n);
+  return list;
+}
+
+// ---------------------------------------------------------------- rendering
+function renderRows() {
+  const tb = $("rows");
+  if (!items.length) { tb.innerHTML = `<tr><td colspan="8" class="empty">No items yet. Add one, or scan a bill.</td></tr>`; return; }
+  tb.innerHTML = items.map((it, i) => {
+    const q = parseInt(it.qty, 10);
+    const unitBtn = q > 1 && q <= 20
+      ? `<button class="unit" title="Make ${q} separate rows of 1, so different people can take each one">Split ×${q}</button>` : "";
+    return `
+    <tr data-i="${i}">
+      <td><input data-f="person" list="peopleList" value="${esc(it.person)}" placeholder="Who?"></td>
+      <td><input data-f="name" value="${esc(it.name)}"></td>
+      <td class="num"><input data-f="qty" class="qty" inputmode="numeric" value="${esc(it.qty)}"></td>
+      <td class="num"><input data-f="rate" class="amt" inputmode="decimal" value="${esc(it.rate)}"></td>
+      <td class="num"><input data-f="amount" class="amt${it.check ? " check" : ""}" inputmode="decimal" value="${esc(it.amount)}"
+        ${it.check ? 'title="Qty × Rate could not be confirmed on the bill – please check this amount"' : ""}></td>
+      <td class="num" data-c="gst"></td>
+      <td class="num" data-c="total"></td>
+      <td class="acts">${unitBtn}<button class="del" title="Remove">×</button></td>
+    </tr>`;
+  }).join("");
+}
+
+function recalc() {
+  const pct = parseFloat($("gst").value) || 0;
+  const people = knownPeople();
+  const subs = new Map();
+  let billSub = 0;
+
+  items.forEach((it, i) => {
+    const amt = parseMoney(it.amount);
+    const a = isNaN(amt) ? 0 : amt;
+    const gst = round2(a * pct / 100);
+    const tr = $("rows").querySelector(`tr[data-i="${i}"]`);
+    billSub += a;
+    let names = [];
+    for (const n of splitNames(it.person)) isEveryone(n) ? names.push(...people) : names.push(n);
+    names = names.filter((n, j) => names.findIndex(x => x.toLowerCase() === n.toLowerCase()) === j);
+    if (!names.length) names = [NA];
+    if (tr) {
+      tr.querySelector('[data-c="gst"]').textContent = money(gst);
+      tr.querySelector('[data-c="total"]').textContent = money(a + gst);
+      tr.classList.toggle("unassigned", names[0] === NA);
+      tr.querySelector('[data-f="amount"]').style.borderColor = isNaN(amt) && it.amount !== "" ? "var(--red)" : "";
+    }
+    for (const n of names) {
+      const key = people.find(p => p.toLowerCase() === n.toLowerCase()) || n;
+      subs.set(key, (subs.get(key) || 0) + a / names.length);
+    }
+  });
+
+  const billGst = round2(billSub * pct / 100);
+  $("sSub").textContent = money(billSub);
+  $("sGstLbl").textContent = `GST ${pct}%`;
+  $("sGst").textContent = money(billGst);
+  $("sTotal").textContent = money(billSub + billGst);
+
+  const cards = [...subs].map(([p, s]) => {
+    const sub = round2(s), gst = round2(sub * pct / 100);
+    return `<div class="person ${p === NA ? "na" : ""}">
+      <div class="name">${esc(p)}</div>
+      <div class="pay">₹ ${money(sub + gst)}</div>
+      <div class="det">${money(sub)} + GST ${money(gst)}</div></div>`;
+  });
+  $("people").innerHTML = cards.join("") || `<div class="empty" style="grid-column:1/-1">Totals per person will show here.</div>`;
+  $("peopleList").innerHTML = [...people, "All"].map(p => `<option value="${esc(p)}">`).join("");
+  save();
+  return { pct, subs, billSub, billGst };
+}
+
+function refresh() { renderRows(); recalc(); }
+
+// ---------------------------------------------------------------- events
+$("addForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const amt = parseMoney($("fAmt").value);
+  const qty = Math.max(1, parseInt($("fQty").value, 10) || 1);
+  if (!$("fName").value.trim()) { toast("Enter a name (or All)"); $("fName").focus(); return; }
+  if (isNaN(amt) || amt <= 0) { toast("Enter a valid amount"); $("fAmt").focus(); return; }
+  items.push({ person: $("fName").value.trim(), name: $("fItem").value.trim(), qty: String(qty), rate: round2(amt / qty).toFixed(2), amount: amt.toFixed(2) });
+  $("fItem").value = ""; $("fAmt").value = ""; $("fQty").value = "1"; $("fItem").focus();
+  refresh();
+});
+
+$("rows").addEventListener("input", e => {
+  const f = e.target.dataset.f; if (!f) return;
+  const tr = e.target.closest("tr"), it = items[+tr.dataset.i];
+  it[f] = e.target.value;
+  if (f !== "person" && it.check) { it.check = false; tr.querySelector('[data-f="amount"]').classList.remove("check"); }
+  const q = parseFloat(it.qty), r = parseMoney(it.rate), a = parseMoney(it.amount);
+  if ((f === "qty" || f === "rate") && q > 0 && !isNaN(r)) {          // qty × rate -> amount
+    it.amount = round2(q * r).toFixed(2);
+    tr.querySelector('[data-f="amount"]').value = it.amount;
+  } else if (f === "amount" && q > 0 && !isNaN(a)) {                  // amount ÷ qty -> rate
+    it.rate = round2(a / q).toFixed(2);
+    tr.querySelector('[data-f="rate"]').value = it.rate;
+  }
+  recalc();
+});
+$("rows").addEventListener("change", e => { if (e.target.dataset.f === "qty") refresh(); }); // show/hide "Split ×n"
+$("rows").addEventListener("click", e => {
+  const i = +e.target.closest("tr")?.dataset.i;
+  if (e.target.classList.contains("del")) { items.splice(i, 1); refresh(); }
+  if (e.target.classList.contains("unit")) {
+    // one row per unit, e.g. Fresh Lime ×2 -> two rows of 1, each assignable to a different person
+    const it = items[i], q = parseInt(it.qty, 10), a = parseMoney(it.amount);
+    const each = round2(a / q);
+    const rows = Array.from({ length: q }, (_, k) => ({
+      person: it.person, name: it.name, qty: "1",
+      rate: (k === q - 1 ? round2(a - each * (q - 1)) : each).toFixed(2),
+      amount: (k === q - 1 ? round2(a - each * (q - 1)) : each).toFixed(2)
+    }));
+    items.splice(i, 1, ...rows);
+    refresh();
+  }
+});
+$("gst").addEventListener("input", recalc);
+$("btnClear").onclick = () => {
+  if (items.length && !confirm("Clear all items?")) return;
+  items = []; lastRaw = ""; $("btnRaw").disabled = true; $("billImg").style.display = "none"; status("");
+  scanSession = { items: [], subtotal: null, parts: 0 }; $("btnNext").hidden = true; hideReview();
+  refresh();
+};
+$("btnCopy").onclick = async () => {
+  const { pct, subs, billSub, billGst } = recalc();
+  if (!subs.size) { toast("Nothing to copy yet"); return; }
+  let txt = `Food Split (GST ${pct}%)\n`;
+  for (const [p, s] of subs) { const sub = round2(s); txt += `${p}: ₹${money(sub + round2(sub * pct / 100))}\n`; }
+  txt += `Grand Total: ₹${money(billSub + billGst)}`;
+  await navigator.clipboard.writeText(txt);
+  toast("Summary copied – paste it in WhatsApp");
+};
+$("btnRaw").onclick = () => {
+  const w = window.open("", "_blank", "width=560,height=640");
+  w.document.write(`<title>Scanned text</title><pre style="font:14px Consolas,monospace;white-space:pre-wrap">${esc(lastRaw)}</pre>`);
+};
+
+// upload / drop / paste
+$("btnUpload").onclick = () => $("file").click();
+$("file").onchange = () => { if ($("file").files[0]) processBill($("file").files[0]); $("file").value = ""; };
+const drop = $("drop");
+["dragenter", "dragover"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); if (ev === "drop" || e.target === drop) drop.classList.remove("over"); }));
+document.addEventListener("drop", e => { const f = [...e.dataTransfer.files].find(f => f.type.startsWith("image/")); if (f) processBill(f); });
+document.addEventListener("paste", e => {
+  const f = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
+  if (f) { e.preventDefault(); processBill(f.getAsFile()); }
+});
+
+// ---------------------------------------------------------------- camera
+let stream = null;
+async function startCam(deviceId) {
+  stopCam();
+  $("btnShot").disabled = true; $("camMsg").textContent = "Starting camera…";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $("camMsg").textContent = "This browser view can't use the camera. Open FoodSplit.html directly in Google Chrome.";
+    return;
+  }
+  try {
+    const video = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "user" };
+    Object.assign(video, { width: { ideal: 1920 }, height: { ideal: 1080 } });
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+    } catch (err) {
+      if (err.name !== "OverconstrainedError" && err.name !== "NotReadableError") throw err;
+      stream = await navigator.mediaDevices.getUserMedia({ video: deviceId ? { deviceId } : true, audio: false }); // plain retry
+    }
+    $("video").srcObject = stream;
+    await $("video").play().catch(() => { });
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+    const cur = stream.getVideoTracks()[0].getSettings().deviceId;
+    $("camSel").innerHTML = cams.map((c, i) => `<option value="${c.deviceId}" ${c.deviceId === cur ? "selected" : ""}>${esc(c.label || "Camera " + (i + 1))}</option>`).join("");
+    const s = stream.getVideoTracks()[0].getSettings();
+    $("camMsg").textContent = `Camera ${s.width}×${s.height}. Hold the item list close (any way round is fine), flat, steady and well lit. Press Capture (or Space).`;
+    $("btnShot").disabled = false;
+  } catch (err) {
+    $("camMsg").textContent =
+      err.name === "NotAllowedError" ? "Camera blocked. Click the camera icon in Chrome's address bar → Allow, then reopen. Also check Windows Settings › Privacy & security › Camera."
+      : err.name === "NotReadableError" ? "The camera is being used by another app (Teams, Zoom, Camera app…). Close it and try again."
+      : err.name === "NotFoundError" ? "No camera found. Use 'Upload bill photo' instead."
+      : "Camera error: " + err.message;
+  }
+}
+function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+function closeCam() { stopCam(); $("camModal").classList.remove("open"); }
+let camNextPart = false;   // true = this photo continues the bill scanned just before
+function openCam(nextPart) {
+  camNextPart = nextPart;
+  $("camTitle").textContent = nextPart
+    ? `Part ${scanSession.parts + 1}: show the next items (overlapping a line or two is fine)`
+    : "Long bill? Scan just the first few items now – you can add the rest with 'Scan next part'.";
+  $("camModal").classList.add("open");
+  startCam();
+}
+$("btnCam").onclick = () => openCam(false);
+$("btnNext").onclick = () => openCam(true);
+$("btnRetake").onclick = () => openCam(camNextPart);
+$("btnDiscard").onclick = () => { hideReview(); status("Scan discarded."); };
+$("btnAddGood").onclick = () => { const r = reviewData; addScanned(r.good, r.subtotal, 0); };
+$("btnAddAll").onclick = () => { const r = reviewData; addScanned(r.all, r.subtotal, 0); };
+$("camSel").onchange = () => startCam($("camSel").value);
+$("btnCamClose").onclick = closeCam;
+/** Rough sharpness of a frame (variance of edges) – used to pick the least blurry of several frames. */
+function sharpness(src) {
+  const w = 320, h = Math.max(1, Math.round(src.height * w / src.width));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(src, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data;
+  let sum = 0, sum2 = 0, n = 0;
+  const L = i => d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2];
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    const v = 4 * L(i) - L(i - 1) - L(i + 1) - L(i - w) - L(i + w);
+    sum += v; sum2 += v * v; n++;
+  }
+  return sum2 / n - (sum / n) ** 2;
+}
+
+$("btnShot").onclick = async () => {
+  // Grab a few frames and keep the sharpest one (hand shake / webcam focus hunting).
+  const v = $("video");
+  if (!v.videoWidth) { $("camMsg").textContent = "The camera is not showing a picture yet – wait a second and try again."; return; }
+  $("btnShot").disabled = true; $("camMsg").textContent = "Hold still…";
+  let best = null, bestS = -1;
+  for (let k = 0; k < 5; k++) {
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext("2d").drawImage(v, 0, 0);
+    const s = sharpness(c);
+    if (s > bestS) { best = c; bestS = s; }
+    await new Promise(r => setTimeout(r, 140));
+  }
+  const blob = await new Promise(res => best.toBlob(res, "image/png"));
+  closeCam();
+  processBill(blob, camNextPart);
+};
+document.addEventListener("keydown", e => {
+  if (!$("camModal").classList.contains("open")) return;
+  if (e.key === "Escape") closeCam();
+  if ((e.key === " " || e.key === "Enter") && !$("btnShot").disabled) { e.preventDefault(); $("btnShot").click(); }
+});
+
+// ---------------------------------------------------------------- OCR
+/** Scales the photo so text is a size the reader likes, and makes a grey copy plus a clean black-and-white copy. */
+async function prepareImages(blob) {
+  const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+  return prepareFrom(bmp, true);
+}
+
+function prepareFrom(bmp, useCrop) {
+  const crop = useCrop ? findPaper(bmp) : { x: 0, y: 0, w: bmp.width, h: bmp.height }; // cut away the table / background
+  const long = Math.max(crop.w, crop.h);
+  let scale = long < 2200 ? Math.min(3, 2200 / long) : 1;      // webcam frames are small: enlarge them
+  if (long * scale > 3200) scale = 3200 / long;
+  const w = Math.round(crop.w * scale), h = Math.round(crop.h * scale);
+  const gray = document.createElement("canvas");
+  gray.width = w; gray.height = h;
+  const g = gray.getContext("2d", { willReadFrequently: true });
+  g.filter = "grayscale(1)";
+  g.drawImage(bmp, crop.x, crop.y, crop.w, crop.h, 0, 0, w, h);
+  const cropped = crop.w !== bmp.width || crop.h !== bmp.height;
+  return { gray, bw: binarize(gray), cropped };
+}
+
+// ---------------------------------------------------------------- which way up?
+function scaledCanvas(src, longSide) {
+  const s = longSide / Math.max(src.width, src.height);
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(src.width * s)); c.height = Math.max(1, Math.round(src.height * s));
+  const g = c.getContext("2d");
+  g.filter = "grayscale(1)";
+  g.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+/** Rotates by 0/90/180/270 degrees, optionally mirrored (selfie-style photos). */
+function turned(src, deg, mirror) {
+  const c = document.createElement("canvas");
+  const side = deg === 90 || deg === 270;
+  c.width = side ? src.height : src.width; c.height = side ? src.width : src.height;
+  const g = c.getContext("2d");
+  g.translate(c.width / 2, c.height / 2);
+  g.rotate(deg * Math.PI / 180);
+  if (mirror) g.scale(-1, 1);
+  g.drawImage(src, -src.width / 2, -src.height / 2);
+  return c;
+}
+
+/** How much clearly readable text the reader finds (confident real words). Sideways or upside-down text scores near zero. */
+async function readability(canvas) {
+  const worker = await getWorker();
+  await worker.setParameters({ tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" });
+  const { data } = await worker.recognize(canvas);
+  return (data.words || []).filter(w => w.confidence > 75 && /[a-z]{3,}|\d+\.\d\d/i.test(w.text)).length;
+}
+
+/** Returns the photo turned the right way up, whichever way it was taken. */
+async function uprightImage(blob, report) {
+  const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+  // work on a reasonably sized copy
+  const long = Math.max(bmp.width, bmp.height);
+  const base = scaledCanvasColor(bmp, Math.min(3200, Math.max(long, 1)));
+  const probe = scaledCanvas(base, 1600);
+  const tries = [[0, false], [90, false], [270, false], [180, false], [0, true], [180, true]];
+  let best = { deg: 0, mirror: false, score: -1 };
+  for (let k = 0; k < tries.length; k++) {
+    const [deg, mirror] = tries[k];
+    if (mirror && best.score >= 8) break;                        // only try mirrored if nothing read well
+    report(`Checking which way up the bill is… (${k + 1})`);
+    const score = await readability(turned(probe, deg, mirror));
+    if (score > best.score) best = { deg, mirror, score };
+    if (best.score >= 18) break;                                 // clearly readable already – stop early
+  }
+  return best.deg || best.mirror ? turned(base, best.deg, best.mirror) : base;
+}
+
+function scaledCanvasColor(src, longSide) {
+  const s = longSide / Math.max(src.width, src.height);
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(src.width * s)); c.height = Math.max(1, Math.round(src.height * s));
+  c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+/**
+ * Finds the bill paper in the photo: bright, colourless pixels (a wooden table, cloth or skin is coloured).
+ * Returns the crop rectangle, or the whole image if no clear paper area is found.
+ */
+function findPaper(bmp) {
+  const full = { x: 0, y: 0, w: bmp.width, h: bmp.height };
+  const aw = 240, ah = Math.max(1, Math.round(bmp.height * aw / bmp.width));
+  const c = document.createElement("canvas");
+  c.width = aw; c.height = ah;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0, aw, ah);
+  const d = g.getImageData(0, 0, aw, ah).data;
+  const lum = new Float32Array(aw * ah);
+  let lumSum = 0;
+  for (let i = 0; i < aw * ah; i++) { lum[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3; lumSum += lum[i]; }
+  const bright = Math.min(150, lumSum / (aw * ah));            // paper is brighter than average
+  const paper = new Uint8Array(aw * ah);
+  for (let i = 0; i < aw * ah; i++) {
+    const r = d[i * 4], gg = d[i * 4 + 1], b = d[i * 4 + 2];
+    const sat = Math.max(r, gg, b) - Math.min(r, gg, b);
+    paper[i] = lum[i] > bright && sat < 38 ? 1 : 0;
+  }
+  const longestRun = (fr, th) => {
+    let best = [0, -1], s = -1;
+    for (let i = 0; i <= fr.length; i++) {
+      if (i < fr.length && fr[i] > th) { if (s < 0) s = i; }
+      else if (s >= 0) { if (i - 1 - s > best[1] - best[0]) best = [s, i - 1]; s = -1; }
+    }
+    return best;
+  };
+  const colFr = new Float32Array(aw);
+  for (let x = 0; x < aw; x++) { let n = 0; for (let y = 0; y < ah; y++) n += paper[y * aw + x]; colFr[x] = n / ah; }
+  const [x0, x1] = longestRun(colFr, 0.35);
+  if (x1 < 0) return full;
+  const rowFr = new Float32Array(ah);
+  for (let y = 0; y < ah; y++) { let n = 0; for (let x = x0; x <= x1; x++) n += paper[y * aw + x]; rowFr[y] = n / (x1 - x0 + 1); }
+  const [y0, y1] = longestRun(rowFr, 0.6);
+  if (y1 < 0) return full;
+  const k = bmp.width / aw;
+  const insetX = 0.025 * (x1 - x0), insetY = 0.005 * (y1 - y0);
+  const r = { x: Math.round((x0 + insetX) * k), y: Math.round((y0 + insetY) * k),
+              w: Math.round((x1 - x0 + 1 - 2 * insetX) * k), h: Math.round((y1 - y0 + 1 - 2 * insetY) * k) };
+  const area = (r.w * r.h) / (bmp.width * bmp.height);
+  return area > 0.12 && area < 0.97 ? r : full;
+}
+
+/** Adaptive threshold: handles shadows and uneven light on crumpled thermal paper. */
+function binarize(src) {
+  const w = src.width, h = src.height;
+  const data = src.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h);
+  const d = data.data, W = w + 1;
+  const sum = new Float64Array(W * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += d[(y * w + x) * 4];
+      sum[(y + 1) * W + x + 1] = sum[y * W + x + 1] + row;
+    }
+  }
+  const r = Math.max(10, Math.round(Math.max(w, h) / 40));
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      const mean = (sum[y1 * W + x1] - sum[y0 * W + x1] - sum[y1 * W + x0] + sum[y0 * W + x0]) / ((x1 - x0) * (y1 - y0));
+      const i = (y * w + x) * 4;
+      const v = d[i] < mean * 0.86 ? 0 : 255;
+      d[i] = d[i + 1] = d[i + 2] = v;
+    }
+  }
+  const out = document.createElement("canvas");
+  out.width = w; out.height = h;
+  out.getContext("2d").putImageData(data, 0, 0);
+  return out;
+}
+
+let ocrWorker = null, ocrProgress = null;
+async function getWorker() {
+  if (!ocrWorker) ocrWorker = Tesseract.createWorker("eng", 1, { logger: m => ocrProgress && ocrProgress(m) });
+  return ocrWorker;
+}
+async function ocr(canvas, psm) {
+  const worker = await getWorker();
+  // psm 6 = one block of text (keeps receipt rows together), psm 4 = single column of variable-size text
+  await worker.setParameters({ tessedit_pageseg_mode: String(psm), preserve_interword_spaces: "1" });
+  const { data } = await worker.recognize(canvas, { rotateAuto: true });   // straightens slightly tilted photos
+  return data.text.trim();
+}
+const sumOf = list => round2(list.reduce((s, f) => s + f.amount, 0));
+const matchesSubtotal = r => r.subtotal !== null && r.items.length > 0 && Math.abs(sumOf(r.items) - r.subtotal) < 0.06;
+/**
+ * The reads that found the same amounts as the best read each "vote" on every item's name, and
+ * qty/rate are taken from a read where qty × rate = amount checked out.
+ */
+function mergeReads(best, results) {
+  const same = results.filter(r => r.items.length === best.items.length && r.items.every((it, i) => near(it.amount, best.items[i].amount)));
+  const quality = s => (s.match(/[a-z]{3,}/gi) || []).join("").length;
+  return best.items.map((it, i) => {
+    const cands = same.map(r => r.items[i]);
+    const votes = new Map();
+    cands.forEach(c => votes.set(c.name, (votes.get(c.name) || 0) + 1));
+    const name = [...votes].sort((a, b) => b[1] - a[1] || quality(b[0]) - quality(a[0]))[0][0];
+    const v = cands.find(c => c.verified) || it;
+    return { ...it, name, qty: v.qty, rate: v.rate, verified: v.verified };
+  });
+}
+
+// best read: adds up to the subtotal, then most items whose qty × rate = amount, then most items
+const score = r => (matchesSubtotal(r) ? 1000 : 0) + 10 * r.items.filter(i => i.verified).length + r.items.length;
+
+// ---------------------------------------------------------------- scan quality + multi-part scans
+const TIPS = "Hold the bill closer so the text fills the camera picture (scan a long bill in 2–3 parts), keep it flat and steady in good light – or upload a phone photo.";
+let scanSession = { items: [], subtotal: null, parts: 0 };   // items from the parts of the bill scanned so far
+
+/** "good" = safe to add; "poor" = mostly guesses (blurry / far away photo); "none" = nothing found. */
+function assess(best) {
+  const n = best.items.length;
+  if (!n) return "none";
+  if (matchesSubtotal(best)) return "good";
+  // tiny whole numbers read as prices ("Meals 2", "Hil 8") are digits the reader couldn't make out
+  const tiny = best.items.filter(i => i.whole && i.amount < 10).length;
+  if (tiny >= Math.max(1, n * 0.3)) return "poor";
+  // lines where other numbers were read but qty × rate ≠ amount: the numbers contradict each other
+  const contradicted = best.items.filter(i => i.numbersSeen && !i.verified).length;
+  if (contradicted >= n * 0.4) return "poor";
+  // names must mostly look like real words ("Pu Ht Rms Oral", "Cipi Pttl Tl Ied" don't)
+  return best.items.filter(i => nameLooksReal(i.name)).length >= n * 0.7 ? "good" : "poor";
+}
+
+function nameLooksReal(name) {
+  const words = name.split(/\s+/).map(w => w.replace(/^[/(]+|[)/.,]+$/g, "")).filter(w => w && !/^\d+(ml|g|gm|kg|l)?$/i.test(w));
+  if (!words.length) return false;
+  const real = w => /^[a-z][a-z'\-]*$/i.test(w) && w.length >= 3 && /[aeiouy]/i.test(w) && !/[^aeiouy\s]{4,}/i.test(w) && !/(.)\1\1/i.test(w);
+  return words.filter(real).length / words.length >= 0.6;
+}
+
+function lev(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0]; d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const t = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = t;
+    }
+  }
+  return d[b.length];
+}
+const similarName = (a, b) => {
+  a = a.toLowerCase().replace(/[^a-z]/g, ""); b = b.toLowerCase().replace(/[^a-z]/g, "");
+  return !!a && !!b && lev(a, b) / Math.max(a.length, b.length) <= 0.4;
+};
+
+/** The first lines of a new part often repeat the last lines of the previous part – skip those. */
+function dropOverlap(found) {
+  const prev = scanSession.items.slice(-4);
+  let k = 0;
+  while (k < found.length && prev.some(p => near(p.amount, found[k].amount) &&
+         (similarName(p.name, found[k].name) || (p.qty === found[k].qty && near(p.rate, found[k].rate))))) k++;
+  return { kept: found.slice(k), dropped: k };
+}
+
+function addScanned(list, subtotal, dropped) {
+  hideReview();
+  const firstNew = items.length;
+  list.forEach(f => items.push({ person: "", name: f.name, qty: String(f.qty), rate: f.rate.toFixed(2), amount: f.amount.toFixed(2), check: !f.verified }));
+  scanSession.items.push(...list);
+  scanSession.parts++;
+  if (subtotal !== null) scanSession.subtotal = subtotal;
+  refresh();
+
+  const part = scanSession.parts > 1 ? `Part ${scanSession.parts}: ` : "";
+  const skip = dropped ? ` (${dropped} line${dropped > 1 ? "s" : ""} already scanned in the previous part skipped)` : "";
+  let check = "", warn = false;
+  const sub = scanSession.subtotal, total = sumOf(scanSession.items);
+  if (sub !== null) {
+    if (near(total, sub)) check = ` ✓ All items add up to the bill's subtotal (${money(sub)}).`;
+    else { check = ` ⚠ Items so far add up to ${money(total)} but the bill's subtotal is ${money(sub)} – an item may be missed or misread.`; warn = true; }
+  } else {
+    check = " If the bill has more items, click 'Scan next part'.";
+  }
+  status(`${part}Added ${list.length} item(s)${skip}.${check} Orange amounts could not be double-checked. Type a Person for each (or "All").`, warn);
+  $("btnNext").hidden = false;
+  const inp = $("rows").querySelector(`tr[data-i="${firstNew}"] input`);
+  if (inp) { inp.focus(); inp.scrollIntoView({ block: "center", behavior: "smooth" }); }
+}
+
+let reviewData = null;
+function showReview(best, kept) {
+  const good = kept.filter(i => i.verified);
+  reviewData = { all: kept, good, subtotal: best.subtotal };
+  $("reviewMsg").innerHTML = `<b>This photo wasn't clear enough to read reliably.</b> Only ${good.length} of ${kept.length} lines could be double-checked (Qty × Rate = Amount), so the rest are probably wrong. ${esc(TIPS)}`;
+  $("btnAddGood").hidden = !good.length;
+  $("btnAddGood").textContent = `Add the ${good.length} checked line${good.length === 1 ? "" : "s"}`;
+  $("btnAddAll").textContent = `Add all ${kept.length} anyway`;
+  $("review").hidden = false;
+  status("");
+}
+function hideReview() { $("review").hidden = true; reviewData = null; }
+
+async function processBill(blob, nextPart = false) {
+  if (!blob) return;
+  hideReview();
+  if (typeof Tesseract === "undefined") { status("Bill reader could not load – check your internet connection and reload.", true); return; }
+  const img = $("billImg");
+  img.src = URL.createObjectURL(blob); img.style.display = "block";
+  const prog = $("prog"); prog.style.display = "block"; prog.value = 0;
+  $("btnCam").disabled = $("btnUpload").disabled = true;
+  status("Preparing the photo…");
+  try {
+    const upright = await uprightImage(blob, s => status(s));
+    // Several different reads of the bill; keep whichever finds items that add up to the bill's subtotal.
+    const crop = prepareFrom(upright, true);
+    const passes = [[crop.bw, 6], [crop.gray, 4], [crop.gray, 6]];
+    if (crop.cropped) {                                          // in case the paper detection cut the wrong area
+      const whole = prepareFrom(upright, false);
+      passes.push([whole.bw, 6], [whole.gray, 6]);
+    }
+    let best = null;
+    const results = [];
+    for (let p = 0; p < passes.length; p++) {
+      ocrProgress = m => {
+        if (m.status === "recognizing text") { prog.value = (p + m.progress) / passes.length; status(`Reading the bill… (pass ${p + 1})`); }
+        else if (p === 0) status(m.status.replace(/^./, c => c.toUpperCase()) + "…");
+      };
+      const text = await ocr(passes[p][0], passes[p][1]);
+      const r = { text, ...parseBill(text) };
+      results.push(r);
+      if (!best || score(r) > score(best)) best = r;
+      // stop early only when everything checks out: totals match, every qty × rate agrees, names look like words
+      if (matchesSubtotal(best) && best.items.every(i => i.verified && /[a-z]{4,}/i.test(i.name))) break;
+    }
+    best = { ...best, items: mergeReads(best, results) };
+    lastRaw = best.text;
+    $("btnRaw").disabled = !lastRaw;
+    if (!nextPart) scanSession = { items: [], subtotal: null, parts: 0 };
+    const { kept, dropped } = dropOverlap(best.items);
+    const quality = assess(best);
+    if (quality === "none") {
+      status("Couldn't find any item prices in this photo. " + TIPS, true);
+    } else if (quality === "poor") {
+      showReview(best, kept);                                    // don't fill the table with guesses
+    } else {
+      addScanned(kept, best.subtotal, dropped);
+    }
+  } catch (err) {
+    ocrWorker = null;
+    status("Scan failed: " + (err && err.message || err), true);
+  } finally {
+    prog.style.display = "none";
+    $("btnCam").disabled = $("btnUpload").disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------- bill parsing
+const SKIP = ["total","subtotal","sub-total","gst","cgst","sgst","igst","utgst","vat","tax","cess","service","charge","discount","disc",
+  "round","r/off","roundoff","net","cash","card","upi","paytm","gpay","change","paid","balance","bill","invoice","inv","table","tbl",
+  "date","time","gstin","fssai","phone","ph","tel","mob","mobile","thank","thanks","visit","qty","rate","price","particulars",
+  "description","tip","savings","saved","payable","grand","amount","amt","kot","order","token","cashier","waiter","steward","guest",
+  "pax","covers","no.","items","tendered","received","due","customer","walk-in","terminal","pos","hsn","sac","sl","inv#",
+  "invoice#","gstin#","tel.","email","www","address","total to pay","user","printed","sr","s.no"];
+const NOISE = new Set(["x","rs","rs.","inr","₹","@","-",":","|","*","nos","pcs"]);
+const AMOUNT_RX = /^(?:₹|rs\.?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?\/?-?$/i;
+
+function normalizeToken(t, prev) {
+  // OCR mixes up 0/O/o/e, 1/l/I and 5/S inside numbers, e.g. "18O.OO", "28e.ee"
+  const digits = (t.match(/\d/g) || []).length, letters = (t.match(/[a-z]/gi) || []).length;
+  const numberLike = digits > 0 && /^₹?[\dOoeEIlSs.,]+\/?-?$/.test(t) && (/[.,]/.test(t) || digits >= letters);
+  const decimalPart = /^[.,]?[OoeE\d]{2}$/.test(t) && prev != null && /^\d[\d,]*[.,]?$/.test(prev) && (/^[.,]/.test(t) || /[.,]$/.test(prev));
+  if (numberLike || decimalPart) t = t.replace(/[OoeE]/g, "0").replace(/[Il]/g, "1").replace(/[Ss]/g, "5");
+  return t;
+}
+
+const titleCase = s => s.toLowerCase().replace(/(^|[\s/(\-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+const isSkipText = s => {
+  const lower = " " + s.toLowerCase().replace(/[^a-z0-9/.\-#]+/g, " ") + " ";
+  return SKIP.some(w => lower.includes(" " + w + " ") || lower.includes(" " + w + ".") || lower.includes(" " + w + ":") || lower.includes(" " + w + "#"))
+    || /\b(sub ?total|cgst|sgst|gst)/.test(lower);
+};
+const DATE_TIME_RX = /\b\d{1,2}[-/ ](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b|\b\d{1,2}:\d{2}\b/i;
+
+/** Looks at one OCR line: the price at its end (if any) and the text that could be an item name. */
+function analyzeLine(text) {
+  const raw = text.split(/\s+/).filter(Boolean);
+  for (let i = 0; i < raw.length; i++) raw[i] = normalizeToken(raw[i], i > 0 ? raw[i - 1] : null);
+  const tokens = raw.join(" ").replace(/(\d)\s*[.,]\s*(\d{2})(?!\d)/g, "$1.$2").split(" ").filter(Boolean);
+
+  // drop scraps of background read as letters at the line edges ("Nd 1 Meals Special", "148.00 NN")
+  const isScrap = t => /^[^a-z0-9]+$/i.test(t) || (!/\d/.test(t) && t.length <= 2 && !/^[a-z]{2}$/.test(t));
+  while (tokens.length > 1 && isScrap(tokens[0])) tokens.shift();
+  while (tokens.length > 1 && isScrap(tokens[tokens.length - 1])) tokens.pop();
+
+  let idx = -1, amount = null, junkNumber = false, wholeNumber = false;
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const m = tokens[i].match(AMOUNT_RX);
+    if (!m) {
+      // the price is always after the item's words; a number before them is a serial no. ("1 Meals Special")
+      if (/[a-z]{2}/i.test(tokens[i]) && !/^\d+(\.\d+)?[%xX]$/.test(tokens[i])) break;
+      continue;
+    }
+    const v = parseFloat(m[1].replace(/,/g, "") + (m[2] || ""));
+    if (!(v > 0) || (!m[2] && v > 99999)) { junkNumber = true; break; } // phone / bill numbers
+    if (v < 1) { junkNumber = true; break; }                             // round-off like 0.07 is never a food item
+    idx = i; amount = v; wholeNumber = !m[2]; break;
+  }
+  const price =amount !== null ? qtyAndRate(tokens.slice(0, idx), amount) : null;
+
+  let parts;
+  if (amount !== null) {
+    // "Paneer Tikka 1 280.00 280.00": name = the words, numbers dropped
+    parts = tokens.filter((t, i) => i !== idx && /[a-z]/i.test(t) && !NOISE.has(t.toLowerCase())
+      && !/^[\dOoeEIlSsBZ]{1,5}[.,][\dOoeEIlSsBZ]{2}%?$/.test(t)   // garbled price, e.g. "se.ee"
+      && !/^\d+(\.\d+)?%$/.test(t)                                  // 5.0%
+      && !/^([xX]\d+|\d+[xX])$/.test(t));                           // qty like x2 / 2x
+  } else {
+    // name-only line "2  65 Biriyani /Full": drop the serial number, keep numbers that belong to the name
+    parts = tokens.slice();
+    // serial number may have a scrap before it: "td 2 65 Biriyani" -> "65 Biriyani"
+    const sn = parts.findIndex((t, j) => j <= 2 && /^\d{1,3}[.)]?$/.test(t));
+    if (sn >= 0 && sn < parts.length - 1 && parts.slice(0, sn).every(t => t.length <= 3)) parts = parts.slice(sn + 1);
+    parts = parts.filter(t => !NOISE.has(t.toLowerCase()));
+  }
+  let clean = parts.map(t => t.replace(/^[.:\-|*_~=]+|[.:\-|*_~=]+$/g, "")).filter(Boolean);
+  // background scraps stuck to the end of a name: "Chicken Biriyani /Half Oo"
+  while (clean.length > 1 && clean[clean.length - 1].length <= 2 && !/^\d+$/.test(clean[clean.length - 1])) clean.pop();
+  const name = clean.join(" ").trim();
+  const letters = (name.match(/[a-z]/gi) || []).length;
+  const skip = junkNumber || DATE_TIME_RX.test(text) || isSkipText(text);
+  const realWord = parts.some(t => /[a-z]{3}/i.test(t));
+  return { amount, name, letters: realWord ? letters : Math.min(letters, 1), skip, price, wholeNumber, text };
+}
+
+const GST_RATES = [0.25, 2.5, 3, 5, 6, 9, 12, 14, 18, 28];
+const near = (a, b) => Math.abs(a - b) < 0.051;
+
+/**
+ * Works out Qty and Rate from the numbers before the line's amount, e.g. "2  30.30  5.0%  60.60".
+ * verified = the bill's own numbers agree (qty × rate = amount), which also catches most misreads.
+ */
+function qtyAndRate(tokens, amount) {
+  // numbersSeen: the line had other numbers (qty / rate columns), so qty × rate ought to work out
+  const numbersSeen = tokens.some((t, i) => /^\d+(\.\d{1,2})?$/.test(t) && !/%/.test(t) && tokens[i + 1] !== "%");
+  return { ...qtyAndRateCore(tokens, amount), numbersSeen };
+}
+
+function qtyAndRateCore(tokens, amount) {
+  const nums = [];
+  tokens.forEach((t, i) => {
+    if (/%/.test(t) || tokens[i + 1] === "%") return;                   // the GST % column
+    const m = t.match(/^(\d+(?:\.\d{1,2})?)$/);
+    if (m) nums.push({ s: m[1], v: parseFloat(m[1]) });
+  });
+  const isQty = v => Number.isInteger(v) && v >= 1 && v <= 99;
+  // 1) a qty and a rate that multiply to the amount
+  for (let i = 0; i < nums.length; i++)
+    for (let j = i + 1; j < nums.length; j++)
+      if (isQty(nums[i].v) && near(nums[i].v * nums[j].v, amount)) return { qty: nums[i].v, rate: nums[j].v, verified: true };
+  // 2) qty glued to the rate by the reader: "1110.00" = 1 × 110.00
+  for (const n of nums)
+    for (let k = 1; k <= 2 && k < n.s.length; k++) {
+      const q = parseInt(n.s.slice(0, k), 10), rest = n.s.slice(k);
+      if (q >= 1 && /^\d+(\.\d+)?$/.test(rest) && !/^0\d/.test(rest) && near(q * parseFloat(rest), amount))
+        return { qty: q, rate: parseFloat(rest), verified: true };
+    }
+  // 2b) qty glued to the rate with junk between: "2030.30" = 2 × 30.30
+  for (const n of nums)
+    for (let q = 2; q <= 20; q++) {
+      const r = round2(amount / q);
+      if (n.s.startsWith(String(q)) && n.s.length > r.toFixed(2).length && n.s.endsWith(r.toFixed(2)) && near(q * r, amount))
+        return { qty: q, rate: r, verified: true };
+    }
+  // 3) only the rate was read: amount ÷ rate is a whole number
+  for (const n of nums) {
+    if (GST_RATES.includes(n.v) || n.v <= 0) continue;
+    const q = amount / n.v;
+    if (q >= 1 && q <= 20 && near(q, Math.round(q)) && near(Math.round(q) * n.v, amount))
+      return { qty: Math.round(q), rate: n.v, verified: Math.round(q) === 1 ? nums.length > 1 : true };
+  }
+  // 3b) quantity written as "x2" / "2x" / "2 nos"
+  for (let i = 0; i < tokens.length; i++) {
+    const m = tokens[i].match(/^[xX×](\d{1,2})$|^(\d{1,2})[xX×]$/) || (/^\d{1,2}$/.test(tokens[i]) && /^(nos|pcs|no)$/i.test(tokens[i + 1] || "") ? [0, tokens[i]] : null);
+    if (m) {
+      const q = parseInt(m[1] || m[2], 10);
+      if (q >= 1 && q <= 50) return { qty: q, rate: round2(amount / q), verified: false };
+    }
+  }
+  // 4) only the qty was read
+  if (nums.length && isQty(nums[0].v) && nums[0].v <= 20 && nums[0].v !== amount)
+    return { qty: nums[0].v, rate: round2(amount / nums[0].v), verified: false };
+  return { qty: 1, rate: amount, verified: false };
+}
+
+// Lines after which the item list is over (their value is the bill subtotal when it says subtotal/taxable).
+const END_RX = /\b(sub ?-?total|taxable|total to pay|grand total|net amount|net payable|amount payable|bill total)\b/i;
+
+/**
+ * Works for both bill layouts:
+ *   "Paneer Tikka   1  280.00  280.00"                 (name and price on one line)
+ *   "1 Meals Special" + "1  148.00  5.0%  148.00"     (price on the next line)
+ */
+function parseBill(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^[-=_*.~\s]+$/.test(l));
+  const items = [];
+  const subtotals = [];
+  let pending = null, ended = false;
+  const item = (name, a) => ({ name: titleCase(name), amount: a.amount, qty: a.price.qty, rate: a.price.rate, verified: a.price.verified, numbersSeen: a.price.numbersSeen, whole: a.wholeNumber });
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/sub ?-?total|taxable/i.test(line)) {
+      // the subtotal value is on this line, or alone on the next one
+      let v = analyzeLine(line).amount;
+      if (v === null && i + 1 < lines.length && analyzeLine(lines[i + 1]).letters < 2) v = analyzeLine(lines[i + 1]).amount;
+      if (v !== null) subtotals.push(v);
+    }
+    if (END_RX.test(line)) { pending = null; if (items.length) ended = true; continue; }
+    if (ended) continue;
+
+    const a = analyzeLine(line);
+    if (a.skip) { pending = null; continue; }
+    if (a.amount !== null && a.letters >= 2 && a.wholeNumber && i + 1 < lines.length) {
+      // "Tea 2" followed by a price-only line: the 2 is part of the name, not its price
+      const next = analyzeLine(lines[i + 1]);
+      if (next.amount !== null && next.letters < 2 && !next.skip) {
+        const t = line.split(/\s+/);
+        if (t.length > 1 && /^\d{1,3}[.)]?$/.test(t[0])) t.shift();     // serial no.
+        pending = t.join(" ");
+        continue;
+      }
+    }
+    if (a.amount !== null && a.letters >= 2) {            // name + price on one line
+      items.push(item(a.name, a));
+      pending = null;
+    } else if (a.amount !== null) {                       // price-only line -> belongs to the name above
+      if (pending) { items.push(item(pending, a)); pending = null; }
+    } else if (a.letters >= 3) {                          // name-only line -> wait for its price
+      pending = a.name;
+    }
+    // anything else (HSN codes like 11G107, stray marks) is ignored without losing the pending name
+  }
+  const total = sumOf(items);
+  const subtotal = subtotals.find(v => near(v, total)) ?? (subtotals.length ? subtotals[subtotals.length - 1] : null);
+  return { items, subtotal };
+}
+
+refresh();
+</script>
+</body>
+</html>
