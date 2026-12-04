@@ -489,7 +489,7 @@ $("people").addEventListener("click", e => {
   const name = b.dataset.p, c = contactOf(name);
   if (!c) return;
   const remarks = $("remarks").value.trim() || "food";
-  const msg = `Hi ${name.split(" ")[0]}, split created in GPay with amount : ₹${money(parseFloat(b.dataset.amt))} for ${remarks}`;
+  const msg = `A split of ₹${money(parseFloat(b.dataset.amt))} has been created for ${remarks}. Please check your GPay account. 😊`;
   window.open(`https://wa.me/${waNumber(c.phone)}?text=${encodeURIComponent(msg)}`, "_blank");
   notified.add(name.toLowerCase());
   b.classList.add("done"); b.textContent = "✓ Notified";
